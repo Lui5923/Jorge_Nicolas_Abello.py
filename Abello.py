@@ -806,5 +806,3 @@ elif menu == "Administrar / Eliminar Preguntas":
                     st.success(f"¡Pregunta ID {p_id} eliminada y actualizada en Google Drive!")
                     st.rerun()
 
-
-
