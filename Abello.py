@@ -343,10 +343,6 @@ import streamlit as st
 import sqlite3
 import io
 import json
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload, MediaIoBaseDownload
-
 # Importación segura de docx
 try:
     import docx
