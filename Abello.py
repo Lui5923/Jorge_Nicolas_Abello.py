@@ -353,9 +353,6 @@ except ImportError:
     )
     st.stop()
 
-DB_FILE = "banco_preguntas.db"
-DB_DRIVE_NAME = "banco_preguntas.db"
-
 # --- 1. CONEXIÓN CON GOOGLE DRIVE ---
 import base64
 import requests
