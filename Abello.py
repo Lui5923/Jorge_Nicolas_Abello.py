@@ -371,7 +371,7 @@ def obtener_servicio_drive():
     if isinstance(creds_info.get("private_key"), str):
         creds_info["private_key"] = creds_info["private_key"].replace("\\n", "\n")
 
-    scopes = ["https://www.googleapis.com/auth/drive"]
+    scopes = ["https://drive.google.com/drive/folders/1z6zURG0Z2aKKHAKZkXDpfPP10lfKus7C"]
     creds = service_account.Credentials.from_service_account_info(creds_info, scopes=scopes)
     service = build("drive", "v3", credentials=creds)
     folder_id = st.secrets["drive_folder_id"]
