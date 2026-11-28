@@ -337,31 +337,39 @@
 #                     st.success(f"¡Pregunta ID {p_id} eliminada correctamente!")
 #                     st.rerun()
 
-
-
-import streamlit as st
-import sqlite3
+import base64
 import io
-import json
+import sqlite3
+import requests
+import streamlit as st
+
 # Importación segura de docx
 try:
     import docx
 except ImportError:
     st.error(
         "⚠️ Faltan librerías en el servidor. Incluye en 'requirements.txt': "
-        "streamlit, python-docx, google-api-python-client, google-auth"
+        "streamlit, python-docx, requests"
     )
     st.stop()
-
-# --- 1. CONEXIÓN CON GOOGLE DRIVE ---
-import base64
-import requests
 
 DB_FILE = "banco_preguntas.db"
 DB_DRIVE_NAME = "banco_preguntas.db"
 
+# --- 1. CONEXIÓN CON GOOGLE DRIVE (VÍA APPS SCRIPT) ---
+def obtener_url_apps_script():
+    # Puedes poner tu URL /exec en Streamlit Secrets como: apps_script_url = "https://..."
+    # O dejarla aquí como respaldo temporal si lo prefieres.
+    url_secreta = ""
+    try:
+        url_secreta = st.secrets.get("apps_script_url", "")
+    except Exception:
+        url_secreta = ""
+    return (url_secreta or "").strip()
+
+
 def descargar_db_desde_drive():
-    url = st.secrets.get("apps_script_url")
+    url = obtener_url_apps_script()
     if not url:
         return False
     try:
@@ -370,8 +378,10 @@ def descargar_db_desde_drive():
             json={"action": "download_db", "filename": DB_DRIVE_NAME},
             timeout=30,
         )
+        if not resp.text or not resp.text.lstrip().startswith("{"):
+            return False
         res = resp.json()
-        if res.get("status") == "ok":
+        if res.get("status") == "ok" and res.get("content"):
             with open(DB_FILE, "wb") as f:
                 f.write(base64.b64decode(res["content"]))
             return True
@@ -381,8 +391,9 @@ def descargar_db_desde_drive():
 
 
 def subir_o_actualizar_archivo_drive(nombre_archivo, contenido_bytes, mime_type):
-    url = st.secrets.get("apps_script_url")
+    url = obtener_url_apps_script()
     if not url:
+        st.warning("No se encontró 'apps_script_url' configurada.")
         return False
     try:
         payload = {
@@ -392,9 +403,16 @@ def subir_o_actualizar_archivo_drive(nombre_archivo, contenido_bytes, mime_type)
             "content": base64.b64encode(contenido_bytes).decode("utf-8"),
         }
         resp = requests.post(url, json=payload, timeout=60)
-        return resp.json().get("status") == "ok"
+        if not resp.text or not resp.text.lstrip().startswith("{"):
+            st.error(f"Respuesta inesperada de Apps Script (HTTP {resp.status_code}): {resp.text[:300]}")
+            return False
+        data = resp.json()
+        if data.get("status") == "ok":
+            return True
+        st.error(f"Apps Script respondió con error: {data.get('message', data)}")
+        return False
     except Exception as e:
-        st.warning(f"Error al subir a Drive: {e}")
+        st.error(f"Error al subir a Drive: {e}")
         return False
 
 
@@ -442,6 +460,7 @@ def init_db():
 
 init_db()
 
+
 # --- 3. FUNCIONES DE APOYO Y GESTIÓN DE DATOS ---
 def obtener_preguntas(grado_filtro="Todos", categoria_filtro="Todos", tema_filtro="Todos"):
     conn = sqlite3.connect(DB_FILE)
@@ -472,7 +491,9 @@ def obtener_preguntas(grado_filtro="Todos", categoria_filtro="Todos", tema_filtr
     return data
 
 
-def insertar_pregunta_db(enunciado, a, b, c, d, correcta, grado, categoria, tema, docente, imagen_bytes=None, sincronizar=True):
+def insertar_pregunta_db(
+    enunciado, a, b, c, d, correcta, grado, categoria, tema, docente, imagen_bytes=None, sincronizar=True
+):
     conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
     cursor.execute("""
@@ -700,14 +721,12 @@ elif menu == "Subir Documento Word":
     if st.button("Procesar y Extraer Contenido"):
         if docente and bytes_word and tema_word:
             try:
-                # 1. Subir el documento original a Google Drive
-                subir_o_actualizar_archivo_drive(
+                subido_ok = subir_o_actualizar_archivo_drive(
                     archivo_word.name,
                     bytes_word,
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 )
 
-                # 2. Extraer párrafos e imágenes a SQLite
                 doc_subido = docx.Document(io.BytesIO(bytes_word))
                 contador = 0
                 for para in doc_subido.paragraphs:
@@ -740,12 +759,17 @@ elif menu == "Subir Documento Word":
                         )
                         contador += 1
 
-                # 3. Subir una sola vez la base de datos actualizada al terminar el lote
                 respaldar_db_en_drive()
-                st.success(
-                    f"¡Listo! Se guardó '{archivo_word.name}' en Google Drive y se importaron "
-                    f"{contador} preguntas bajo el tema '{tema_word}'."
-                )
+                if subido_ok:
+                    st.success(
+                        f"¡Listo! Se guardó '{archivo_word.name}' en Google Drive y se importaron "
+                        f"{contador} preguntas bajo el tema '{tema_word}'."
+                    )
+                else:
+                    st.warning(
+                        f"Se importaron {contador} preguntas en la sesión actual, pero revisa el mensaje "
+                        f"de error anterior para verificar por qué no subió a Google Drive."
+                    )
             except Exception as e:
                 st.error(f"Error al procesar el archivo: {e}")
         else:
@@ -781,3 +805,6 @@ elif menu == "Administrar / Eliminar Preguntas":
                     eliminar_pregunta_db(p_id)
                     st.success(f"¡Pregunta ID {p_id} eliminada y actualizada en Google Drive!")
                     st.rerun()
+
+
+
