@@ -361,80 +361,58 @@ DB_FILE = "banco_preguntas.db"
 DB_DRIVE_NAME = "banco_preguntas.db"
 
 # --- 1. CONEXIÓN CON GOOGLE DRIVE ---
-@st.cache_resource
-def obtener_servicio_drive():
-    """Conecta con Google Drive usando credenciales en st.secrets."""
-    if "gcp_service_account" not in st.secrets or "drive_folder_id" not in st.secrets:
-        return None, None
+import base64
+import requests
 
-    creds_info = dict(st.secrets["gcp_service_account"])
-    if isinstance(creds_info.get("private_key"), str):
-        creds_info["private_key"] = creds_info["private_key"].replace("\\n", "\n")
-
-    scopes = ["https://drive.google.com/drive/folders/1z6zURG0Z2aKKHAKZkXDpfPP10lfKus7C"]
-    creds = service_account.Credentials.from_service_account_info(creds_info, scopes=scopes)
-    service = build("drive", "v3", credentials=creds)
-    folder_id = st.secrets["drive_folder_id"]
-    return service, folder_id
-
-
-def buscar_archivo_en_drive(service, folder_id, nombre_archivo):
-    query = (
-        f"name = '{nombre_archivo}' and '{folder_id}' in parents "
-        f"and trashed = false"
-    )
-    res = service.files().list(q=query, fields="files(id, name)", pageSize=1).execute()
-    archivos = res.get("files", [])
-    return archivos[0]["id"] if archivos else None
-
+DB_FILE = "banco_preguntas.db"
+DB_DRIVE_NAME = "banco_preguntas.db"
 
 def descargar_db_desde_drive():
-    service, folder_id = obtener_servicio_drive()
-    if not service:
+    url = st.secrets.get("apps_script_url")
+    if not url:
         return False
-    file_id = buscar_archivo_en_drive(service, folder_id, DB_DRIVE_NAME)
-    if not file_id:
-        return False
-
-    request = service.files().get_media(fileId=file_id)
-    fh = io.FileIO(DB_FILE, mode="wb")
-    downloader = MediaIoBaseDownload(fh, request)
-    done = False
-    while not done:
-        _, done = downloader.next_chunk()
-    fh.close()
-    return True
+    try:
+        resp = requests.post(
+            url,
+            json={"action": "download_db", "filename": DB_DRIVE_NAME},
+            timeout=30,
+        )
+        res = resp.json()
+        if res.get("status") == "ok":
+            with open(DB_FILE, "wb") as f:
+                f.write(base64.b64decode(res["content"]))
+            return True
+    except Exception as e:
+        st.warning(f"No se pudo descargar la base de datos: {e}")
+    return False
 
 
 def subir_o_actualizar_archivo_drive(nombre_archivo, contenido_bytes, mime_type):
-    """Sube un archivo nuevo o actualiza si ya existe en la carpeta de Drive."""
-    service, folder_id = obtener_servicio_drive()
-    if not service:
-        return None
-
-    media = MediaIoBaseUpload(io.BytesIO(contenido_bytes), mimetype=mime_type, resumable=True)
-    file_id = buscar_archivo_en_drive(service, folder_id, nombre_archivo)
-
-    if file_id:
-        archivo = service.files().update(fileId=file_id, media_body=media).execute()
-    else:
-        metadata = {"name": nombre_archivo, "parents": [folder_id]}
-        archivo = service.files().create(
-            body=metadata, media_body=media, fields="id, webViewLink"
-        ).execute()
-    return archivo.get("id")
+    url = st.secrets.get("apps_script_url")
+    if not url:
+        return False
+    try:
+        payload = {
+            "action": "upload",
+            "filename": nombre_archivo,
+            "mimeType": mime_type,
+            "content": base64.b64encode(contenido_bytes).decode("utf-8"),
+        }
+        resp = requests.post(url, json=payload, timeout=60)
+        return resp.json().get("status") == "ok"
+    except Exception as e:
+        st.warning(f"Error al subir a Drive: {e}")
+        return False
 
 
 def respaldar_db_en_drive():
     try:
         with open(DB_FILE, "rb") as f:
             subir_o_actualizar_archivo_drive(
-                DB_DRIVE_NAME,
-                f.read(),
-                "application/x-sqlite3",
+                DB_DRIVE_NAME, f.read(), "application/x-sqlite3"
             )
     except Exception as e:
-        st.warning(f"No se pudo sincronizar la base de datos con Drive: {e}")
+        st.warning(f"No se pudo respaldar la base de datos: {e}")
 
 
 # --- 2. CONFIGURACIÓN DE LA BASE DE DATOS SQLITE ---
